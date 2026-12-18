@@ -46,13 +46,16 @@ class OverlayService : Service() {
     private var hudView: TextView? = null
     private var virtualBarView: LinearLayout? = null
     private var hotbarBarView: LinearLayout? = null
+    private var gameKeysBarView: LinearLayout? = null
     private var markerAView: TextView? = null
     private var markerBView: TextView? = null
+    private val keyMarkerViews = mutableListOf<TextView>()
 
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private lateinit var menuParams: WindowManager.LayoutParams
     private lateinit var virtualBarParams: WindowManager.LayoutParams
     private lateinit var hotbarBarParams: WindowManager.LayoutParams
+    private lateinit var gameKeysBarParams: WindowManager.LayoutParams
     private lateinit var markerAParams: WindowManager.LayoutParams
     private lateinit var markerBParams: WindowManager.LayoutParams
 
@@ -65,7 +68,7 @@ class OverlayService : Service() {
     private var autoHiddenByApp = false
     private var activeSlot = 1 // 1..9
 
-    // New feature state (persisted in SharedPreferences)
+    // Persisted feature state
     private var swapProfile = 1 // 1..3
     private var uiLocked = false
     private var autoHideOutsideMc = false
@@ -74,6 +77,17 @@ class OverlayService : Service() {
     private var crosshairStyle = 0 // 0=Plus, 1=Dot, 2=Box, 3=Diamond
     private var crosshairColorIdx = 0
     private var crosshairSizeIdx = 1 // 0=S, 1=M, 2=L
+
+    // Java-style keyboard buttons mapped to calibrated Minecraft screen touch spots
+    // Triple(prefId, keyLabel, colorHex)
+    private val gameKeys = listOf(
+        Triple("key_space", "Space", "#3C8527"),
+        Triple("key_shift", "Shift", "#4E6A85"),
+        Triple("key_e", "E", "#7A5FA0"),
+        Triple("key_atk", "Atk", "#9E463B"),
+        Triple("key_use", "Use", "#3C8527"),
+        Triple("key_t", "T", "#5A6B62")
+    )
 
     private val crosshairStyles = listOf("Plus", "Dot", "Box", "Diamond")
     private val crosshairColors = listOf(
@@ -92,6 +106,7 @@ class OverlayService : Service() {
         "Prev Item" to "__PREV_ITEM__",
         "Next Item" to "__NEXT_ITEM__",
         "Slots" to "__HOTBAR__",
+        "Keys" to "__KEYS__",
         "Lock" to "__LOCK__",
         "Magnify" to "__MAGNIFY__",
         "Crosshair" to "__CROSSHAIR__",
@@ -139,14 +154,17 @@ class OverlayService : Service() {
         removeSafe(hudView)
         removeSafe(virtualBarView)
         removeSafe(hotbarBarView)
+        removeSafe(gameKeysBarView)
         removeSafe(markerAView)
         removeSafe(markerBView)
+        clearKeyMarkers()
         bubbleView = null
         menuView = null
         crosshairView = null
         hudView = null
         virtualBarView = null
         hotbarBarView = null
+        gameKeysBarView = null
         markerAView = null
         markerBView = null
         super.onDestroy()
@@ -159,6 +177,13 @@ class OverlayService : Service() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun clearKeyMarkers() {
+        for (v in keyMarkerViews) {
+            removeSafe(v)
+        }
+        keyMarkerViews.clear()
     }
 
     private fun prefs() = getSharedPreferences("bedrock_client_prefs", Context.MODE_PRIVATE)
@@ -183,8 +208,12 @@ class OverlayService : Service() {
         hudView?.visibility = vis
         virtualBarView?.visibility = vis
         hotbarBarView?.visibility = vis
+        gameKeysBarView?.visibility = vis
         markerAView?.visibility = vis
         markerBView?.visibility = vis
+        for (v in keyMarkerViews) {
+            v.visibility = vis
+        }
         if (hideAll && menuView != null) {
             removeSafe(menuView)
             menuView = null
@@ -194,6 +223,7 @@ class OverlayService : Service() {
         bubbleView?.alpha = if (stealthHidden) 0.35f else baseAlpha
         virtualBarView?.alpha = baseAlpha
         hotbarBarView?.alpha = baseAlpha
+        gameKeysBarView?.alpha = baseAlpha
         hudView?.alpha = baseAlpha
     }
 
@@ -255,6 +285,15 @@ class OverlayService : Service() {
         }
     }
 
+    private fun refreshGameKeysBar() {
+        if (gameKeysBarView != null) {
+            removeSafe(gameKeysBarView)
+            gameKeysBarView = null
+            createGameKeysBar()
+            applyVisibilityState()
+        }
+    }
+
     private fun refreshCrosshair() {
         if (crosshairView != null) {
             removeSafe(crosshairView)
@@ -291,6 +330,8 @@ class OverlayService : Service() {
         uiLocked = !uiLocked
         prefs().edit().putBoolean("ui_locked", uiLocked).apply()
         refreshVirtualBar()
+        refreshHotbarBar()
+        refreshGameKeysBar()
         Toast.makeText(
             this,
             if (uiLocked) "Buttons LOCKED" else "Buttons UNLOCKED",
@@ -311,6 +352,7 @@ class OverlayService : Service() {
         prefs().edit().putBoolean("compact_mode", compactMode).apply()
         refreshVirtualBar()
         refreshHotbarBar()
+        refreshGameKeysBar()
         Toast.makeText(
             this,
             if (compactMode) "Compact Mode ON" else "Compact Mode OFF",
@@ -337,7 +379,7 @@ class OverlayService : Service() {
             1 -> 0 // Swap
             2 -> 3 // Prev Item
             3 -> 4 // Next Item
-            else -> 5 // Slots (1-9 selector)
+            else -> 6 // Keys (Java-style Game Keys bar)
         }
         return prefs().getInt("bind_$slot", def).coerceIn(0, quickBindOptions.lastIndex)
     }
@@ -363,6 +405,7 @@ class OverlayService : Service() {
             "__PREV_ITEM__" -> switchHotbarSlot(-1)
             "__NEXT_ITEM__" -> switchHotbarSlot(1)
             "__HOTBAR__" -> toggleHotbarBar()
+            "__KEYS__" -> toggleGameKeysBar()
             "__LOCK__" -> toggleUiLock()
             "__MAGNIFY__" -> openMagnificationSettings()
             "__CROSSHAIR__" -> toggleCrosshair()
@@ -406,10 +449,154 @@ class OverlayService : Service() {
     private fun openMagnificationSettings() {
         Toast.makeText(
             this,
-            "Turn ON 'Magnification' + shortcut for real zoom in Minecraft",
+            "Vision enhancements → Magnification → turn ON shortcut for custom zoom",
             Toast.LENGTH_LONG
         ).show()
         openAccessibilitySettings()
+    }
+
+    // Java-style key target calibration dots
+    private fun defaultKeyPos(index: Int): Pair<Int, Int> {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val xs = listOf(0.88f, 0.80f, 0.72f, 0.88f, 0.80f, 0.50f)
+        val ys = listOf(0.75f, 0.75f, 0.88f, 0.58f, 0.58f, 0.12f)
+        return (w * xs[index % xs.size]).roundToInt() to (h * ys[index % ys.size]).roundToInt()
+    }
+
+    private fun toggleKeyMarkers() {
+        if (keyMarkerViews.isNotEmpty()) {
+            clearKeyMarkers()
+            Toast.makeText(this, "Key targets hidden (saved)", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val size = dp(36)
+        gameKeys.forEachIndexed { idx, (prefId, label, colorHex) ->
+            val (defX, defY) = defaultKeyPos(idx)
+            val savedX = prefs().getInt("${prefId}_x", defX)
+            val savedY = prefs().getInt("${prefId}_y", defY)
+            val params = createMarkerParams(size, savedX - size / 2, savedY - size / 2)
+            val tv = createMarkerView(label.take(3), colorHex, params, size, prefId)
+            keyMarkerViews.add(tv)
+            windowManager.addView(tv, params)
+        }
+        Toast.makeText(this, "Drag key dots over Minecraft buttons, then hide", Toast.LENGTH_LONG).show()
+    }
+
+    private fun pressGameKey(prefId: String, label: String, index: Int) {
+        val service = requireAccessibility() ?: return
+        val (defX, defY) = defaultKeyPos(index)
+        val tx = prefs().getInt("${prefId}_x", defX).toFloat()
+        val ty = prefs().getInt("${prefId}_y", defY).toFloat()
+        service.tapAt(tx, ty, 75L)
+        Toast.makeText(this, "Key: $label", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun toggleGameKeysBar() {
+        if (gameKeysBarView != null) {
+            removeSafe(gameKeysBarView)
+            gameKeysBarView = null
+            Toast.makeText(this, "Game Keys Bar OFF", Toast.LENGTH_SHORT).show()
+            return
+        }
+        createGameKeysBar()
+        applyVisibilityState()
+        Toast.makeText(this, "Game Keys Bar ON (drag ⋮⋮ to move)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun createGameKeysBar() {
+        gameKeysBarParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            x = prefs().getInt("kbar_x", dp(10))
+            y = prefs().getInt("kbar_y", 0)
+        }
+
+        val barBg = GradientDrawable().apply {
+            cornerRadius = dp(if (compactMode) 12 else 14).toFloat()
+            setColor(Color.parseColor("#CC111613"))
+            setStroke(dp(1), Color.parseColor(if (uiLocked) "#E0703C" else "#8EE070"))
+        }
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = barBg
+            val pad = dp(if (compactMode) 4 else 5)
+            setPadding(pad, pad, pad, pad)
+            alpha = (barOpacityPct / 100f).coerceIn(0.3f, 1.0f)
+        }
+
+        val handle = TextView(this).apply {
+            text = if (uiLocked) "🔒" else "⋮⋮"
+            setTextColor(Color.parseColor(if (uiLocked) "#E0703C" else "#93A398"))
+            textSize = if (compactMode) 10f else 12f
+            setPadding(dp(4), dp(2), dp(4), dp(4))
+        }
+        var initX = 0
+        var initY = 0
+        var tx = 0f
+        var ty = 0f
+        handle.setOnTouchListener { _, event ->
+            if (uiLocked) {
+                if (event.action == MotionEvent.ACTION_UP) {
+                    toggleUiLock()
+                }
+                return@setOnTouchListener true
+            }
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initX = gameKeysBarParams.x
+                    initY = gameKeysBarParams.y
+                    tx = event.rawX
+                    ty = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    gameKeysBarParams.x = initX - (event.rawX - tx).roundToInt()
+                    gameKeysBarParams.y = initY + (event.rawY - ty).roundToInt()
+                    windowManager.updateViewLayout(bar, gameKeysBarParams)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    prefs().edit()
+                        .putInt("kbar_x", gameKeysBarParams.x)
+                        .putInt("kbar_y", gameKeysBarParams.y)
+                        .apply()
+                    true
+                }
+                else -> false
+            }
+        }
+        bar.addView(handle)
+
+        val keyW = dp(if (compactMode) 40 else 48)
+        val keyH = dp(if (compactMode) 28 else 34)
+        gameKeys.forEachIndexed { idx, (prefId, label, colorHex) ->
+            val btn = Button(this).apply {
+                text = label
+                textSize = if (compactMode) 9f else 10f
+                setTextColor(Color.WHITE)
+                isAllCaps = false
+                background = makeBarButtonBg(colorHex, "#8EE070")
+                val lp = LinearLayout.LayoutParams(keyW, keyH)
+                lp.setMargins(dp(2), dp(2), dp(2), dp(2))
+                layoutParams = lp
+                setPadding(0, 0, 0, 0)
+                setOnClickListener { pressGameKey(prefId, label, idx) }
+            }
+            bar.addView(btn)
+        }
+
+        gameKeysBarView = bar
+        windowManager.addView(bar, gameKeysBarParams)
     }
 
     private fun toggleMarkers() {
@@ -473,7 +660,7 @@ class OverlayService : Service() {
         val tv = TextView(this).apply {
             text = label
             setTextColor(Color.WHITE)
-            textSize = 12f
+            textSize = 10f
             gravity = Gravity.CENTER
             background = bg
             elevation = 10f
@@ -1191,7 +1378,7 @@ class OverlayService : Service() {
             setPadding(0, dp(2), 0, dp(6))
         })
 
-        // Accessibility & Built-in Magnification Setup
+        // Accessibility & Magnification Setup
         val a11yOn = GameActionAccessibilityService.isEnabled()
         panel.addView(makeSectionLabel("Real Zoom & Tap Controls"))
         val setupRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1207,6 +1394,26 @@ class OverlayService : Service() {
             toggleMenu()
         })
         panel.addView(setupRow)
+
+        // Java-Style Game Key Buttons (Space, Shift, E, Atk, Use, T)
+        panel.addView(makeSectionLabel("Game Key Buttons (Space, Shift, E, Atk, Use, T)"))
+        val keysRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        keysRow.addView(makeSmallButton(
+            if (gameKeysBarView != null) "Keys Bar: ON" else "Keys Bar: OFF",
+            if (gameKeysBarView != null) "#3C8527" else "#2C3731"
+        ) {
+            toggleGameKeysBar()
+            toggleMenu()
+            toggleMenu()
+        })
+        keysRow.addView(makeSmallButton(
+            if (keyMarkerViews.isNotEmpty()) "Hide Key Dots" else "Place Key Dots",
+            if (keyMarkerViews.isNotEmpty()) "#E0703C" else "#2C3731"
+        ) {
+            toggleKeyMarkers()
+            toggleMenu()
+        })
+        panel.addView(keysRow)
 
         // Display, Lock, Opacity, Compact & Auto-Hide
         panel.addView(makeSectionLabel("Display & Controls"))
