@@ -56,22 +56,13 @@ class OverlayService : Service() {
     private var stealthHidden = false
 
     private val quickBindOptions = listOf(
-        "Creative" to "/gamemode creative",
-        "Survival" to "/gamemode survival",
-        "God Armor" to "/effect @s resistance 999999 255 true",
-        "Instant Regen" to "/effect @s regeneration 999999 255 true",
-        "Day Time" to "/time set day",
-        "Clear Sky" to "/weather clear",
-        "OP Sword" to "/give @s netherite_sword 1",
-        "Full Heal" to "/effect @s instant_health 1 255 true",
-        "Clear Effects" to "/effect @s clear",
-        "Night Vision" to "/effect @s night_vision 999999 0 true",
+
+    override fun onBind(intent: Intent?): IBinder? = null
+    private val quickBindOptions = listOf(
         "TP to Base" to "__BASE_TP__",
         "Crosshair" to "__CROSSHAIR__",
         "Stats HUD" to "__HUD__"
     )
-
-    override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
