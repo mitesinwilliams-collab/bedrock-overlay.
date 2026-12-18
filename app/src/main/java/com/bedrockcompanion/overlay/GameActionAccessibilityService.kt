@@ -36,21 +36,36 @@ class GameActionAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    fun pinchZoom(centerX: Float, centerY: Float, zoomIn: Boolean): Boolean {
-        val startOffset = if (zoomIn) 60f else 220f
-        val endOffset = if (zoomIn) 220f else 60f
-
-        val p1 = Path().apply {
-            moveTo(centerX - startOffset, centerY)
-            lineTo(centerX - endOffset, centerY)
+    fun dragBetween(
+        fromX: Float,
+        fromY: Float,
+        toX: Float,
+        toY: Float,
+        durationMs: Long = 260L
+    ): Boolean {
+        val path = Path().apply {
+            moveTo(fromX, fromY)
+            lineTo(toX, toY)
         }
-        val p2 = Path().apply {
-            moveTo(centerX + startOffset, centerY)
-            lineTo(centerX + endOffset, centerY)
-        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder()
+            .addStroke(stroke)
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
 
-        val s1 = GestureDescription.StrokeDescription(p1, 0L, 180L)
-        val s2 = GestureDescription.StrokeDescription(p2, 0L, 180L)
+    fun swapSlots(
+        fromX: Float,
+        fromY: Float,
+        toX: Float,
+        toY: Float,
+        tapDurationMs: Long = 55L,
+        gapMs: Long = 160L
+    ): Boolean {
+        val p1 = Path().apply { moveTo(fromX, fromY) }
+        val p2 = Path().apply { moveTo(toX, toY) }
+        val s1 = GestureDescription.StrokeDescription(p1, 0L, tapDurationMs)
+        val s2 = GestureDescription.StrokeDescription(p2, tapDurationMs + gapMs, tapDurationMs)
         val gesture = GestureDescription.Builder()
             .addStroke(s1)
             .addStroke(s2)
