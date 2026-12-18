@@ -13,7 +13,11 @@ class GameActionAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Not needed for gesture dispatch
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == "com.bedrockcompanion.overlay" || pkg == "com.android.systemui") return
+        val isMinecraft = pkg == "com.mojang.minecraftpe"
+        onMinecraftVisibilityChanged?.invoke(isMinecraft)
     }
 
     override fun onInterrupt() {
@@ -77,6 +81,9 @@ class GameActionAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: GameActionAccessibilityService? = null
             private set
+
+        @Volatile
+        var onMinecraftVisibilityChanged: ((Boolean) -> Unit)? = null
 
         fun isEnabled(): Boolean = instance != null
     }
