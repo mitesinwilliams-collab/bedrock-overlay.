@@ -21,6 +21,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -31,7 +32,7 @@ class OverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var bubbleView: TextView? = null
-    private var menuView: LinearLayout? = null
+    private var menuView: ScrollView? = null
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private lateinit var menuParams: WindowManager.LayoutParams
 
@@ -71,7 +72,7 @@ class OverlayService : Service() {
 
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle("Bedrock Overlay active")
-            .setContentText("Tap the floating green button while playing.")
+            .setContentText("Tap the floating green MC button while playing.")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(openIntent)
             .build()
@@ -164,8 +165,8 @@ class OverlayService : Service() {
         }
 
         menuParams = WindowManager.LayoutParams(
-            dp(260),
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            dp(275),
+            dp(430),
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
@@ -179,20 +180,29 @@ class OverlayService : Service() {
             setStroke(dp(1), Color.parseColor("#52A535"))
         }
 
+        val scroll = ScrollView(this).apply {
+            background = bg
+        }
+
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = bg
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
 
-        val header = TextView(this).apply {
-            text = "Bedrock Quick Menu"
+        panel.addView(TextView(this).apply {
+            text = "Bedrock Mod Menu"
             setTextColor(Color.WHITE)
             textSize = 15f
-            setPadding(0, 0, 0, dp(8))
-        }
-        panel.addView(header)
+        })
 
+        panel.addView(TextView(this).apply {
+            text = "Turn Cheats ON in world settings, tap a button, then Paste in chat."
+            setTextColor(Color.parseColor("#93A398"))
+            textSize = 10f
+            setPadding(0, dp(2), 0, dp(8))
+        })
+
+        // Portal calculator
         val rowCoords = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -217,8 +227,8 @@ class OverlayService : Service() {
         val resultView = TextView(this).apply {
             text = "Portal /tp helper"
             setTextColor(Color.parseColor("#8EE070"))
-            textSize = 12f
-            setPadding(0, dp(4), 0, dp(6))
+            textSize = 11f
+            setPadding(0, dp(2), 0, dp(4))
         }
 
         val calcRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -239,24 +249,33 @@ class OverlayService : Service() {
         panel.addView(calcRow)
         panel.addView(resultView)
 
-        val commands = listOf(
+        panel.addView(makeSectionLabel("Game Modes & Cheats"))
+        val modeCommands = listOf(
             "Creative" to "/gamemode creative",
             "Survival" to "/gamemode survival",
+            "Keep Inventory" to "/gamerule keepinventory true",
+            "Show Coords" to "/gamerule showcoordinates true",
             "Day Time" to "/time set day",
             "Clear Sky" to "/weather clear",
-            "Night Vision" to "/effect @s night_vision 999999 0 true",
-            "Keep Inventory" to "/gamerule keepinventory true"
+            "No Mob Grief" to "/gamerule mobgriefing false",
+            "OP Sword" to "/give @s netherite_sword 1"
         )
+        addButtonGrid(panel, modeCommands)
 
-        for (pair in commands.chunked(2)) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((label, cmd) in pair) {
-                row.addView(makeSmallButton(label) {
-                    copyCmd(cmd)
-                })
-            }
-            panel.addView(row)
-        }
+        panel.addView(makeSectionLabel("God Mode & Buffs"))
+        val godCommands = listOf(
+            "God Armor (Res)" to "/effect @s resistance 999999 255 true",
+            "Instant Regen" to "/effect @s regeneration 999999 255 true",
+            "Fire Resist" to "/effect @s fire_resistance 999999 0 true",
+            "Water Breath" to "/effect @s water_breathing 999999 0 true",
+            "Super Strength" to "/effect @s strength 999999 5 true",
+            "Speed Boost" to "/effect @s speed 999999 3 true",
+            "Super Jump" to "/effect @s jump_boost 999999 3 true",
+            "Night Vision" to "/effect @s night_vision 999999 0 true",
+            "Clear Effects" to "/effect @s clear",
+            "Full Heal" to "/effect @s instant_health 1 255 true"
+        )
+        addButtonGrid(panel, godCommands, accentColor = "#3C8527")
 
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -274,17 +293,47 @@ class OverlayService : Service() {
         })
         panel.addView(footer)
 
-        menuView = panel
-        windowManager.addView(panel, menuParams)
+        scroll.addView(panel)
+        menuView = scroll
+        windowManager.addView(scroll, menuParams)
     }
 
-    private fun makeSmallButton(label: String, onClick: () -> Unit): Button {
+    private fun makeSectionLabel(title: String): TextView {
+        return TextView(this).apply {
+            text = title
+            setTextColor(Color.parseColor("#8EE070"))
+            textSize = 11f
+            setPadding(dp(3), dp(8), 0, dp(2))
+        }
+    }
+
+    private fun addButtonGrid(
+        parent: LinearLayout,
+        items: List<Pair<String, String>>,
+        accentColor: String = "#2C3731"
+    ) {
+        for (pair in items.chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((label, cmd) in pair) {
+                row.addView(makeSmallButton(label, accentColor) {
+                    copyCmd(cmd)
+                })
+            }
+            parent.addView(row)
+        }
+    }
+
+    private fun makeSmallButton(
+        label: String,
+        bgHex: String = "#2C3731",
+        onClick: () -> Unit
+    ): Button {
         return Button(this).apply {
             text = label
-            textSize = 11f
+            textSize = 10f
             setTextColor(Color.WHITE)
             isAllCaps = false
-            setBackgroundColor(Color.parseColor("#2C3731"))
+            setBackgroundColor(Color.parseColor(bgHex))
             val lp = LinearLayout.LayoutParams(0, dp(36), 1f)
             lp.setMargins(dp(3), dp(3), dp(3), dp(3))
             layoutParams = lp
