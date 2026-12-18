@@ -56,13 +56,12 @@ class OverlayService : Service() {
     private var stealthHidden = false
 
     private val quickBindOptions = listOf(
-
-    override fun onBind(intent: Intent?): IBinder? = null
-    private val quickBindOptions = listOf(
         "TP to Base" to "__BASE_TP__",
         "Crosshair" to "__CROSSHAIR__",
         "Stats HUD" to "__HUD__"
     )
+
+    override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -101,9 +100,9 @@ class OverlayService : Service() {
 
     private fun getBindIndex(slot: Int): Int {
         val def = when (slot) {
-            1 -> 2 // God Armor
-            2 -> 0 // Creative
-            else -> 10 // TP to Base
+            1 -> 1 // Crosshair
+            2 -> 2 // Stats HUD
+            else -> 0 // TP to Base
         }
         return prefs().getInt("bind_$slot", def).coerceIn(0, quickBindOptions.lastIndex)
     }
@@ -660,32 +659,6 @@ class OverlayService : Service() {
         })
         panel.addView(calcRow)
 
-        panel.addView(makeSectionLabel("Game Modes & Cheats"))
-        addButtonGrid(panel, listOf(
-            "Creative" to "/gamemode creative",
-            "Survival" to "/gamemode survival",
-            "Keep Inventory" to "/gamerule keepinventory true",
-            "Show Coords" to "/gamerule showcoordinates true",
-            "Day Time" to "/time set day",
-            "Clear Sky" to "/weather clear",
-            "No Mob Grief" to "/gamerule mobgriefing false",
-            "OP Sword" to "/give @s netherite_sword 1"
-        ))
-
-        panel.addView(makeSectionLabel("God Mode & Buffs"))
-        addButtonGrid(panel, listOf(
-            "God Armor (Res)" to "/effect @s resistance 999999 255 true",
-            "Instant Regen" to "/effect @s regeneration 999999 255 true",
-            "Fire Resist" to "/effect @s fire_resistance 999999 0 true",
-            "Water Breath" to "/effect @s water_breathing 999999 0 true",
-            "Super Strength" to "/effect @s strength 999999 5 true",
-            "Speed Boost" to "/effect @s speed 999999 3 true",
-            "Super Jump" to "/effect @s jump_boost 999999 3 true",
-            "Night Vision" to "/effect @s night_vision 999999 0 true",
-            "Clear Effects" to "/effect @s clear",
-            "Full Heal" to "/effect @s instant_health 1 255 true"
-        ), accentColor = "#3C8527")
-
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(8), 0, 0)
@@ -713,22 +686,6 @@ class OverlayService : Service() {
             setTextColor(Color.parseColor("#8EE070"))
             textSize = 11f
             setPadding(dp(3), dp(8), 0, dp(2))
-        }
-    }
-
-    private fun addButtonGrid(
-        parent: LinearLayout,
-        items: List<Pair<String, String>>,
-        accentColor: String = "#2C3731"
-    ) {
-        for (pair in items.chunked(2)) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((label, cmd) in pair) {
-                row.addView(makeSmallButton(label, accentColor) {
-                    copyCmd(cmd)
-                })
-            }
-            parent.addView(row)
         }
     }
 
