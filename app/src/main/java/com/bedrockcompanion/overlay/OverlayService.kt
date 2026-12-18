@@ -44,18 +44,16 @@ class OverlayService : Service() {
     private var menuView: ScrollView? = null
     private var crosshairView: View? = null
     private var hudView: TextView? = null
-    private var virtualBarView: LinearLayout? = null
     private var hotbarBarView: LinearLayout? = null
-    private var gameKeysBarView: LinearLayout? = null
     private var markerAView: TextView? = null
     private var markerBView: TextView? = null
     private val keyMarkerViews = mutableListOf<TextView>()
+    private val floatingBtnViews = mutableMapOf<String, TextView>()
+    private val floatingBtnParams = mutableMapOf<String, WindowManager.LayoutParams>()
 
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private lateinit var menuParams: WindowManager.LayoutParams
-    private lateinit var virtualBarParams: WindowManager.LayoutParams
     private lateinit var hotbarBarParams: WindowManager.LayoutParams
-    private lateinit var gameKeysBarParams: WindowManager.LayoutParams
     private lateinit var markerAParams: WindowManager.LayoutParams
     private lateinit var markerBParams: WindowManager.LayoutParams
 
@@ -68,7 +66,7 @@ class OverlayService : Service() {
     private var autoHiddenByApp = false
     private var activeSlot = 1 // 1..9
 
-    // Persisted feature state
+    // Persisted UI state
     private var swapProfile = 1 // 1..3
     private var uiLocked = false
     private var autoHideOutsideMc = false
@@ -78,8 +76,22 @@ class OverlayService : Service() {
     private var crosshairColorIdx = 0
     private var crosshairSizeIdx = 1 // 0=S, 1=M, 2=L
 
-    // Java-style keyboard buttons mapped to calibrated Minecraft screen touch spots
-    // Triple(prefId, keyLabel, colorHex)
+    // Individual free-floating buttons (toggle each one ON/OFF separately and drag anywhere!)
+    // Triple(id, label, colorHex)
+    private val singleButtonDefs = listOf(
+        Triple("key_space", "Space", "#3C8527"),
+        Triple("key_shift", "Shift", "#4E6A85"),
+        Triple("key_e", "E", "#7A5FA0"),
+        Triple("key_atk", "Atk", "#9E463B"),
+        Triple("key_use", "Use", "#3C8527"),
+        Triple("key_t", "T", "#5A6B62"),
+        Triple("act_swap", "Swap", "#3C8527"),
+        Triple("act_drag", "Drag", "#5A6B62"),
+        Triple("act_prev", "◀", "#2C3731"),
+        Triple("act_next", "▶", "#2C3731")
+    )
+
+    // Key target dots for the 6 game-control buttons that tap Minecraft's own on-screen buttons
     private val gameKeys = listOf(
         Triple("key_space", "Space", "#3C8527"),
         Triple("key_shift", "Shift", "#4E6A85"),
@@ -99,25 +111,6 @@ class OverlayService : Service() {
     private val crosshairSizes = listOf("S" to 20, "M" to 28, "L" to 40)
     private val opacitySteps = listOf(100, 75, 50, 30)
 
-    private val quickBindOptions = listOf(
-        "Swap" to "__SWAP__",
-        "Drag" to "__DRAG__",
-        "Profile" to "__PROFILE__",
-        "Prev Item" to "__PREV_ITEM__",
-        "Next Item" to "__NEXT_ITEM__",
-        "Slots" to "__HOTBAR__",
-        "Keys" to "__KEYS__",
-        "Lock" to "__LOCK__",
-        "Magnify" to "__MAGNIFY__",
-        "Crosshair" to "__CROSSHAIR__",
-        "Stats HUD" to "__HUD__",
-        "TP to Base" to "__BASE_TP__",
-        "To Nether" to "__NETHER__",
-        "To Overworld" to "__OVERWORLD__",
-        "Menu" to "__MENU__",
-        "Stealth" to "__STEALTH__"
-    )
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -127,7 +120,7 @@ class OverlayService : Service() {
         loadState()
         startForeground(101, buildNotification())
         createBubble()
-        createVirtualBar()
+        restoreFloatingButtons()
 
         GameActionAccessibilityService.onMinecraftVisibilityChanged = { isMinecraft ->
             handler.post {
@@ -152,19 +145,16 @@ class OverlayService : Service() {
         removeSafe(menuView)
         removeSafe(crosshairView)
         removeSafe(hudView)
-        removeSafe(virtualBarView)
         removeSafe(hotbarBarView)
-        removeSafe(gameKeysBarView)
         removeSafe(markerAView)
         removeSafe(markerBView)
         clearKeyMarkers()
+        clearAllFloatingButtons()
         bubbleView = null
         menuView = null
         crosshairView = null
         hudView = null
-        virtualBarView = null
         hotbarBarView = null
-        gameKeysBarView = null
         markerAView = null
         markerBView = null
         super.onDestroy()
@@ -180,10 +170,14 @@ class OverlayService : Service() {
     }
 
     private fun clearKeyMarkers() {
-        for (v in keyMarkerViews) {
-            removeSafe(v)
-        }
+        for (v in keyMarkerViews) removeSafe(v)
         keyMarkerViews.clear()
+    }
+
+    private fun clearAllFloatingButtons() {
+        for (v in floatingBtnViews.values) removeSafe(v)
+        floatingBtnViews.clear()
+        floatingBtnParams.clear()
     }
 
     private fun prefs() = getSharedPreferences("bedrock_client_prefs", Context.MODE_PRIVATE)
@@ -206,26 +200,155 @@ class OverlayService : Service() {
         val vis = if (hideAll) View.GONE else View.VISIBLE
         crosshairView?.visibility = vis
         hudView?.visibility = vis
-        virtualBarView?.visibility = vis
         hotbarBarView?.visibility = vis
-        gameKeysBarView?.visibility = vis
         markerAView?.visibility = vis
         markerBView?.visibility = vis
-        for (v in keyMarkerViews) {
+        for (v in keyMarkerViews) v.visibility = vis
+        val baseAlpha = (barOpacityPct / 100f).coerceIn(0.3f, 1.0f)
+        for (v in floatingBtnViews.values) {
             v.visibility = vis
+            v.alpha = baseAlpha
         }
         if (hideAll && menuView != null) {
             removeSafe(menuView)
             menuView = null
         }
-        val baseAlpha = (barOpacityPct / 100f).coerceIn(0.3f, 1.0f)
         bubbleView?.visibility = if (autoHiddenByApp) View.GONE else View.VISIBLE
         bubbleView?.alpha = if (stealthHidden) 0.35f else baseAlpha
-        virtualBarView?.alpha = baseAlpha
         hotbarBarView?.alpha = baseAlpha
-        gameKeysBarView?.alpha = baseAlpha
         hudView?.alpha = baseAlpha
     }
+
+    // ---- Individual free-floating buttons (one by one, draggable anywhere) ----
+
+    private fun isButtonEnabled(id: String): Boolean {
+        return prefs().getBoolean("fbtn_on_$id", false)
+    }
+
+    private fun setButtonEnabled(id: String, enabled: Boolean) {
+        prefs().edit().putBoolean("fbtn_on_$id", enabled).apply()
+        if (enabled) {
+            showSingleFloatingButton(id)
+        } else {
+            floatingBtnViews.remove(id)?.let { removeSafe(it) }
+            floatingBtnParams.remove(id)
+        }
+    }
+
+    private fun restoreFloatingButtons() {
+        clearAllFloatingButtons()
+        for ((id, _, _) in singleButtonDefs) {
+            if (isButtonEnabled(id)) {
+                showSingleFloatingButton(id)
+            }
+        }
+        applyVisibilityState()
+    }
+
+    private fun showSingleFloatingButton(id: String) {
+        if (floatingBtnViews.containsKey(id)) return
+        val def = singleButtonDefs.firstOrNull { it.first == id } ?: return
+        val idx = singleButtonDefs.indexOf(def)
+        val (_, label, colorHex) = def
+
+        val size = dp(if (compactMode) 42 else 52)
+        val defaultX = dp(24 + (idx % 5) * 62)
+        val defaultY = dp(160 + (idx / 5) * 62)
+        val startX = prefs().getInt("fbtn_${id}_x", defaultX)
+        val startY = prefs().getInt("fbtn_${id}_y", defaultY)
+
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = startX
+            y = startY
+        }
+
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#CC111613"))
+            setStroke(dp(2), Color.parseColor(if (uiLocked) "#E0703C" else colorHex))
+        }
+
+        val btn = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = if (compactMode) 10f else 11f
+            gravity = Gravity.CENTER
+            background = bg
+            elevation = 9f
+            alpha = (barOpacityPct / 100f).coerceIn(0.3f, 1.0f)
+        }
+
+        var initX = 0
+        var initY = 0
+        var tx = 0f
+        var ty = 0f
+        var moved = false
+
+        btn.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initX = params.x
+                    initY = params.y
+                    tx = event.rawX
+                    ty = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - tx).roundToInt()
+                    val dy = (event.rawY - ty).roundToInt()
+                    if (!uiLocked && (abs(dx) > 8 || abs(dy) > 8)) {
+                        moved = true
+                        params.x = initX + dx
+                        params.y = initY + dy
+                        windowManager.updateViewLayout(btn, params)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved && !uiLocked) {
+                        prefs().edit()
+                            .putInt("fbtn_${id}_x", params.x)
+                            .putInt("fbtn_${id}_y", params.y)
+                            .apply()
+                    } else if (!moved) {
+                        runSingleButtonAction(id)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        floatingBtnViews[id] = btn
+        floatingBtnParams[id] = params
+        windowManager.addView(btn, params)
+    }
+
+    private fun runSingleButtonAction(id: String) {
+        when (id) {
+            "act_swap" -> runInventorySwap()
+            "act_drag" -> runInventoryDrag()
+            "act_prev" -> switchHotbarSlot(-1)
+            "act_next" -> switchHotbarSlot(1)
+            else -> {
+                val keyIdx = gameKeys.indexOfFirst { it.first == id }
+                if (keyIdx >= 0) {
+                    val (prefId, label, _) = gameKeys[keyIdx]
+                    pressGameKey(prefId, label, keyIdx)
+                }
+            }
+        }
+    }
+
+    // ---- Custom user-created command buttons (also single floating pills if added) ----
 
     private fun loadCustomButtons(): MutableList<Pair<String, String>> {
         val raw = prefs().getString("custom_buttons", "") ?: ""
@@ -267,29 +390,11 @@ class OverlayService : Service() {
         prefs().edit().putString("waypoints", encoded).apply()
     }
 
-    private fun refreshVirtualBar() {
-        if (virtualBarView != null) {
-            removeSafe(virtualBarView)
-            virtualBarView = null
-        }
-        createVirtualBar()
-        applyVisibilityState()
-    }
-
     private fun refreshHotbarBar() {
         if (hotbarBarView != null) {
             removeSafe(hotbarBarView)
             hotbarBarView = null
             createHotbarBar()
-            applyVisibilityState()
-        }
-    }
-
-    private fun refreshGameKeysBar() {
-        if (gameKeysBarView != null) {
-            removeSafe(gameKeysBarView)
-            gameKeysBarView = null
-            createGameKeysBar()
             applyVisibilityState()
         }
     }
@@ -312,26 +417,11 @@ class OverlayService : Service() {
         return x to y
     }
 
-    private fun cycleSwapProfile() {
-        swapProfile = (swapProfile % 3) + 1
-        prefs().edit().putInt("swap_profile", swapProfile).apply()
-        if (markerAView != null || markerBView != null) {
-            removeSafe(markerAView)
-            removeSafe(markerBView)
-            markerAView = null
-            markerBView = null
-            toggleMarkers()
-        }
-        refreshVirtualBar()
-        Toast.makeText(this, "Swap Profile: P$swapProfile", Toast.LENGTH_SHORT).show()
-    }
-
     private fun toggleUiLock() {
         uiLocked = !uiLocked
         prefs().edit().putBoolean("ui_locked", uiLocked).apply()
-        refreshVirtualBar()
+        restoreFloatingButtons()
         refreshHotbarBar()
-        refreshGameKeysBar()
         Toast.makeText(
             this,
             if (uiLocked) "Buttons LOCKED" else "Buttons UNLOCKED",
@@ -350,9 +440,8 @@ class OverlayService : Service() {
     private fun toggleCompactMode() {
         compactMode = !compactMode
         prefs().edit().putBoolean("compact_mode", compactMode).apply()
-        refreshVirtualBar()
+        restoreFloatingButtons()
         refreshHotbarBar()
-        refreshGameKeysBar()
         Toast.makeText(
             this,
             if (compactMode) "Compact Mode ON" else "Compact Mode OFF",
@@ -372,59 +461,6 @@ class OverlayService : Service() {
             if (autoHideOutsideMc) "Auto-Hide ON (needs Tap Service)" else "Auto-Hide OFF",
             Toast.LENGTH_SHORT
         ).show()
-    }
-
-    private fun getBindIndex(slot: Int): Int {
-        val def = when (slot) {
-            1 -> 0 // Swap
-            2 -> 3 // Prev Item
-            3 -> 4 // Next Item
-            else -> 6 // Keys (Java-style Game Keys bar)
-        }
-        return prefs().getInt("bind_$slot", def).coerceIn(0, quickBindOptions.lastIndex)
-    }
-
-    private fun cycleBind(slot: Int) {
-        val next = (getBindIndex(slot) + 1) % quickBindOptions.size
-        prefs().edit().putInt("bind_$slot", next).apply()
-        if (virtualBarView != null) {
-            refreshVirtualBar()
-        }
-        val (label, _) = quickBindOptions[next]
-        Toast.makeText(this, "B$slot → $label", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun runBind(slot: Int) {
-        val (label, action) = quickBindOptions[getBindIndex(slot)]
-        val bxStr = prefs().getString("base_x", "0")?.ifEmpty { "0" } ?: "0"
-        val bzStr = prefs().getString("base_z", "0")?.ifEmpty { "0" } ?: "0"
-        when (action) {
-            "__SWAP__" -> runInventorySwap()
-            "__DRAG__" -> runInventoryDrag()
-            "__PROFILE__" -> cycleSwapProfile()
-            "__PREV_ITEM__" -> switchHotbarSlot(-1)
-            "__NEXT_ITEM__" -> switchHotbarSlot(1)
-            "__HOTBAR__" -> toggleHotbarBar()
-            "__KEYS__" -> toggleGameKeysBar()
-            "__LOCK__" -> toggleUiLock()
-            "__MAGNIFY__" -> openMagnificationSettings()
-            "__CROSSHAIR__" -> toggleCrosshair()
-            "__HUD__" -> toggleHud()
-            "__BASE_TP__" -> copyCmd("/tp @s $bxStr ~ $bzStr")
-            "__NETHER__" -> {
-                val x = (bxStr.toIntOrNull() ?: 0) / 8
-                val z = (bzStr.toIntOrNull() ?: 0) / 8
-                copyCmd("/tp @s $x ~ $z", "Nether: $x ~ $z (copied)")
-            }
-            "__OVERWORLD__" -> {
-                val x = (bxStr.toIntOrNull() ?: 0) * 8
-                val z = (bzStr.toIntOrNull() ?: 0) * 8
-                copyCmd("/tp @s $x ~ $z", "Overworld: $x ~ $z (copied)")
-            }
-            "__MENU__" -> toggleMenu()
-            "__STEALTH__" -> toggleStealth()
-            else -> copyCmd(action, "B$slot ($label): $action")
-        }
     }
 
     private fun requireAccessibility(): GameActionAccessibilityService? {
@@ -449,13 +485,14 @@ class OverlayService : Service() {
     private fun openMagnificationSettings() {
         Toast.makeText(
             this,
-            "Vision enhancements → Magnification → turn ON shortcut for custom zoom",
+            "Vision enhancements → Magnification → turn ON shortcut",
             Toast.LENGTH_LONG
         ).show()
         openAccessibilitySettings()
     }
 
-    // Java-style key target calibration dots
+    // ---- Key target calibration dots ----
+
     private fun defaultKeyPos(index: Int): Pair<Int, Int> {
         val dm = resources.displayMetrics
         val w = dm.widthPixels.toFloat()
@@ -468,7 +505,7 @@ class OverlayService : Service() {
     private fun toggleKeyMarkers() {
         if (keyMarkerViews.isNotEmpty()) {
             clearKeyMarkers()
-            Toast.makeText(this, "Key targets hidden (saved)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Key dots hidden (saved)", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -482,7 +519,7 @@ class OverlayService : Service() {
             keyMarkerViews.add(tv)
             windowManager.addView(tv, params)
         }
-        Toast.makeText(this, "Drag key dots over Minecraft buttons, then hide", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Drag each dot over Minecraft's button, then hide", Toast.LENGTH_LONG).show()
     }
 
     private fun pressGameKey(prefId: String, label: String, index: Int) {
@@ -490,113 +527,8 @@ class OverlayService : Service() {
         val (defX, defY) = defaultKeyPos(index)
         val tx = prefs().getInt("${prefId}_x", defX).toFloat()
         val ty = prefs().getInt("${prefId}_y", defY).toFloat()
-        service.tapAt(tx, ty, 75L)
-        Toast.makeText(this, "Key: $label", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun toggleGameKeysBar() {
-        if (gameKeysBarView != null) {
-            removeSafe(gameKeysBarView)
-            gameKeysBarView = null
-            Toast.makeText(this, "Game Keys Bar OFF", Toast.LENGTH_SHORT).show()
-            return
-        }
-        createGameKeysBar()
-        applyVisibilityState()
-        Toast.makeText(this, "Game Keys Bar ON (drag ⋮⋮ to move)", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun createGameKeysBar() {
-        gameKeysBarParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END
-            x = prefs().getInt("kbar_x", dp(10))
-            y = prefs().getInt("kbar_y", 0)
-        }
-
-        val barBg = GradientDrawable().apply {
-            cornerRadius = dp(if (compactMode) 12 else 14).toFloat()
-            setColor(Color.parseColor("#CC111613"))
-            setStroke(dp(1), Color.parseColor(if (uiLocked) "#E0703C" else "#8EE070"))
-        }
-
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            background = barBg
-            val pad = dp(if (compactMode) 4 else 5)
-            setPadding(pad, pad, pad, pad)
-            alpha = (barOpacityPct / 100f).coerceIn(0.3f, 1.0f)
-        }
-
-        val handle = TextView(this).apply {
-            text = if (uiLocked) "🔒" else "⋮⋮"
-            setTextColor(Color.parseColor(if (uiLocked) "#E0703C" else "#93A398"))
-            textSize = if (compactMode) 10f else 12f
-            setPadding(dp(4), dp(2), dp(4), dp(4))
-        }
-        var initX = 0
-        var initY = 0
-        var tx = 0f
-        var ty = 0f
-        handle.setOnTouchListener { _, event ->
-            if (uiLocked) {
-                if (event.action == MotionEvent.ACTION_UP) {
-                    toggleUiLock()
-                }
-                return@setOnTouchListener true
-            }
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initX = gameKeysBarParams.x
-                    initY = gameKeysBarParams.y
-                    tx = event.rawX
-                    ty = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    gameKeysBarParams.x = initX - (event.rawX - tx).roundToInt()
-                    gameKeysBarParams.y = initY + (event.rawY - ty).roundToInt()
-                    windowManager.updateViewLayout(bar, gameKeysBarParams)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    prefs().edit()
-                        .putInt("kbar_x", gameKeysBarParams.x)
-                        .putInt("kbar_y", gameKeysBarParams.y)
-                        .apply()
-                    true
-                }
-                else -> false
-            }
-        }
-        bar.addView(handle)
-
-        val keyW = dp(if (compactMode) 40 else 48)
-        val keyH = dp(if (compactMode) 28 else 34)
-        gameKeys.forEachIndexed { idx, (prefId, label, colorHex) ->
-            val btn = Button(this).apply {
-                text = label
-                textSize = if (compactMode) 9f else 10f
-                setTextColor(Color.WHITE)
-                isAllCaps = false
-                background = makeBarButtonBg(colorHex, "#8EE070")
-                val lp = LinearLayout.LayoutParams(keyW, keyH)
-                lp.setMargins(dp(2), dp(2), dp(2), dp(2))
-                layoutParams = lp
-                setPadding(0, 0, 0, 0)
-                setOnClickListener { pressGameKey(prefId, label, idx) }
-            }
-            bar.addView(btn)
-        }
-
-        gameKeysBarView = bar
-        windowManager.addView(bar, gameKeysBarParams)
+        service.tapAt(tx, ty, 80L)
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
     }
 
     private fun toggleMarkers() {
@@ -783,7 +715,7 @@ class OverlayService : Service() {
 
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle("Bedrock Client Overlay active")
-            .setContentText("Tap MC for menu • Double-tap for B1 • Hold for stealth.")
+            .setContentText("Tap MC to pick floating buttons • Hold for stealth.")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(openIntent)
             .build()
@@ -881,18 +813,7 @@ class OverlayService : Service() {
                             .apply()
                     }
                     if (!moved && !longPressed) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastTapMs < 320L) {
-                            lastTapMs = 0L
-                            runBind(1)
-                        } else {
-                            lastTapMs = now
-                            handler.postDelayed({
-                                if (lastTapMs == now) {
-                                    toggleMenu()
-                                }
-                            }, 320L)
-                        }
+                        toggleMenu()
                     }
                     true
                 }
@@ -918,18 +839,6 @@ class OverlayService : Service() {
         ).show()
     }
 
-    private fun toggleVirtualBar() {
-        if (virtualBarView != null) {
-            removeSafe(virtualBarView)
-            virtualBarView = null
-            Toast.makeText(this, "Virtual Buttons OFF", Toast.LENGTH_SHORT).show()
-            return
-        }
-        createVirtualBar()
-        applyVisibilityState()
-        Toast.makeText(this, "Virtual Buttons ON (drag to move)", Toast.LENGTH_SHORT).show()
-    }
-
     private fun toggleHotbarBar() {
         if (hotbarBarView != null) {
             removeSafe(hotbarBarView)
@@ -948,149 +857,6 @@ class OverlayService : Service() {
             setColor(Color.parseColor(bgHex))
             setStroke(dp(1), Color.parseColor(strokeHex))
         }
-    }
-
-    private fun shortBindLabel(label: String, action: String): String {
-        return when (action) {
-            "__PREV_ITEM__" -> "◀"
-            "__NEXT_ITEM__" -> "▶"
-            "__PROFILE__" -> "P$swapProfile"
-            "__LOCK__" -> if (uiLocked) "🔒" else "🔓"
-            else -> label.split(" ").first()
-        }
-    }
-
-    private fun createVirtualBar() {
-        virtualBarParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            x = prefs().getInt("vbar_x", 0)
-            y = prefs().getInt("vbar_y", dp(78))
-        }
-
-        val barBg = GradientDrawable().apply {
-            cornerRadius = dp(if (compactMode) 12 else 16).toFloat()
-            setColor(Color.parseColor("#CC111613"))
-            setStroke(dp(1), Color.parseColor(if (uiLocked) "#E0703C" else "#52A535"))
-        }
-
-        val pad = dp(if (compactMode) 4 else 6)
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = barBg
-            setPadding(pad, pad, pad, pad)
-            alpha = (barOpacityPct / 100f).coerceIn(0.3f, 1.0f)
-        }
-
-        val handle = TextView(this).apply {
-            text = if (uiLocked) "🔒" else "⋮⋮"
-            setTextColor(Color.parseColor(if (uiLocked) "#E0703C" else "#93A398"))
-            textSize = if (compactMode) 11f else 14f
-            setPadding(dp(if (compactMode) 4 else 8), dp(6), dp(if (compactMode) 4 else 8), dp(6))
-        }
-        var initX = 0
-        var initY = 0
-        var tx = 0f
-        var ty = 0f
-        handle.setOnTouchListener { _, event ->
-            if (uiLocked) {
-                if (event.action == MotionEvent.ACTION_UP) {
-                    toggleUiLock()
-                }
-                return@setOnTouchListener true
-            }
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initX = virtualBarParams.x
-                    initY = virtualBarParams.y
-                    tx = event.rawX
-                    ty = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    virtualBarParams.x = initX + (event.rawX - tx).roundToInt()
-                    virtualBarParams.y = initY - (event.rawY - ty).roundToInt()
-                    windowManager.updateViewLayout(bar, virtualBarParams)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    prefs().edit()
-                        .putInt("vbar_x", virtualBarParams.x)
-                        .putInt("vbar_y", virtualBarParams.y)
-                        .apply()
-                    true
-                }
-                else -> false
-            }
-        }
-        bar.addView(handle)
-
-        val btnHeight = dp(if (compactMode) 30 else 38)
-        val btnTextSize = if (compactMode) 9.5f else 11f
-        val btnPadH = dp(if (compactMode) 6 else 10)
-
-        for (slot in 1..4) {
-            val (label, action) = quickBindOptions[getBindIndex(slot)]
-            val btn = Button(this).apply {
-                text = shortBindLabel(label, action)
-                textSize = btnTextSize
-                setTextColor(Color.WHITE)
-                isAllCaps = false
-                background = makeBarButtonBg("#2C3731", "#52A535")
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    btnHeight
-                )
-                lp.setMargins(dp(if (compactMode) 2 else 3), 0, dp(if (compactMode) 2 else 3), 0)
-                layoutParams = lp
-                setPadding(btnPadH, 0, btnPadH, 0)
-                setOnClickListener { runBind(slot) }
-                setOnLongClickListener {
-                    cycleBind(slot)
-                    true
-                }
-            }
-            bar.addView(btn)
-        }
-
-        val customButtons = loadCustomButtons()
-        customButtons.forEachIndexed { idx, (label, cmd) ->
-            val btn = Button(this).apply {
-                text = label
-                textSize = btnTextSize
-                setTextColor(Color.WHITE)
-                isAllCaps = false
-                background = makeBarButtonBg("#2C3731", "#8EE070")
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    btnHeight
-                )
-                lp.setMargins(dp(if (compactMode) 2 else 3), 0, dp(if (compactMode) 2 else 3), 0)
-                layoutParams = lp
-                setPadding(btnPadH, 0, btnPadH, 0)
-                setOnClickListener { copyCmd(cmd, "$label: $cmd") }
-                setOnLongClickListener {
-                    val updated = loadCustomButtons()
-                    if (idx in updated.indices) {
-                        val removed = updated.removeAt(idx)
-                        saveCustomButtons(updated)
-                        Toast.makeText(this@OverlayService, "Removed '${removed.first}'", Toast.LENGTH_SHORT).show()
-                        refreshVirtualBar()
-                    }
-                    true
-                }
-            }
-            bar.addView(btn)
-        }
-
-        virtualBarView = bar
-        windowManager.addView(bar, virtualBarParams)
     }
 
     private fun createHotbarBar() {
@@ -1131,7 +897,10 @@ class OverlayService : Service() {
         var tx = 0f
         var ty = 0f
         handle.setOnTouchListener { _, event ->
-            if (uiLocked) return@setOnTouchListener true
+            if (uiLocked) {
+                if (event.action == MotionEvent.ACTION_UP) toggleUiLock()
+                return@setOnTouchListener true
+            }
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = hotbarBarParams.x
@@ -1228,21 +997,19 @@ class OverlayService : Service() {
                 val cy = height / 2f
                 val half = (size / 2f) - dp(2)
                 when (crosshairStyle) {
-                    0 -> { // Plus
+                    0 -> {
                         val gap = dp(3).toFloat()
                         canvas.drawLine(cx - half, cy, cx - gap, cy, paint)
                         canvas.drawLine(cx + gap, cy, cx + half, cy, paint)
                         canvas.drawLine(cx, cy - half, cx, cy - gap, paint)
                         canvas.drawLine(cx, cy + gap, cx, cy + half, paint)
                     }
-                    1 -> { // Dot
-                        canvas.drawCircle(cx, cy, dp(3).toFloat(), fillPaint)
-                    }
-                    2 -> { // Box
+                    1 -> canvas.drawCircle(cx, cy, dp(3).toFloat(), fillPaint)
+                    2 -> {
                         val box = half * 0.65f
                         canvas.drawRect(cx - box, cy - box, cx + box, cy + box, paint)
                     }
-                    else -> { // Diamond
+                    else -> {
                         val d = half * 0.75f
                         val path = Path().apply {
                             moveTo(cx, cy - d)
@@ -1372,15 +1139,15 @@ class OverlayService : Service() {
         })
 
         panel.addView(TextView(this).apply {
-            text = "Double-tap MC = B1 • Hold MC = Stealth • Hold B1–B4 to change."
+            text = "Tap any button below to place it alone on screen & drag it anywhere."
             setTextColor(Color.parseColor("#93A398"))
             textSize = 10f
             setPadding(0, dp(2), 0, dp(6))
         })
 
-        // Accessibility & Magnification Setup
+        // Service & Magnification
         val a11yOn = GameActionAccessibilityService.isEnabled()
-        panel.addView(makeSectionLabel("Real Zoom & Tap Controls"))
+        panel.addView(makeSectionLabel("Tap Service & Zoom"))
         val setupRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         setupRow.addView(makeSmallButton(
             if (a11yOn) "Tap Service: ON" else "Enable Tap Service",
@@ -1395,28 +1162,41 @@ class OverlayService : Service() {
         })
         panel.addView(setupRow)
 
-        // Java-Style Game Key Buttons (Space, Shift, E, Atk, Use, T)
-        panel.addView(makeSectionLabel("Game Key Buttons (Space, Shift, E, Atk, Use, T)"))
-        val keysRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        keysRow.addView(makeSmallButton(
-            if (gameKeysBarView != null) "Keys Bar: ON" else "Keys Bar: OFF",
-            if (gameKeysBarView != null) "#3C8527" else "#2C3731"
-        ) {
-            toggleGameKeysBar()
-            toggleMenu()
-            toggleMenu()
-        })
-        keysRow.addView(makeSmallButton(
+        // Pick single floating buttons (no long strip!)
+        panel.addView(makeSectionLabel("Pick Floating Buttons (turn ON one by one)"))
+        for (pair in singleButtonDefs.chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((id, label, colorHex) in pair) {
+                val enabled = isButtonEnabled(id)
+                row.addView(makeSmallButton(
+                    if (enabled) "$label: ON" else "$label: OFF",
+                    if (enabled) colorHex else "#2C3731"
+                ) {
+                    setButtonEnabled(id, !enabled)
+                    toggleMenu()
+                    toggleMenu()
+                })
+            }
+            panel.addView(row)
+        }
+
+        val dotRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        dotRow.addView(makeSmallButton(
             if (keyMarkerViews.isNotEmpty()) "Hide Key Dots" else "Place Key Dots",
             if (keyMarkerViews.isNotEmpty()) "#E0703C" else "#2C3731"
         ) {
             toggleKeyMarkers()
             toggleMenu()
         })
-        panel.addView(keysRow)
+        dotRow.addView(makeSmallButton("Hide All Buttons") {
+            for ((id, _, _) in singleButtonDefs) setButtonEnabled(id, false)
+            toggleMenu()
+            toggleMenu()
+        })
+        panel.addView(dotRow)
 
         // Display, Lock, Opacity, Compact & Auto-Hide
-        panel.addView(makeSectionLabel("Display & Controls"))
+        panel.addView(makeSectionLabel("Display & Lock"))
         val ctrlRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         ctrlRow1.addView(makeSmallButton(
             if (uiLocked) "Lock: ON" else "Lock: OFF",
@@ -1452,7 +1232,7 @@ class OverlayService : Service() {
         })
         panel.addView(ctrlRow2)
 
-        // Calibrated Inventory Swap / Drag Profiles
+        // Inventory Swap / Drag Profiles
         panel.addView(makeSectionLabel("Inventory Swap / Drag (Profiles P1–P3)"))
         val profRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (p in 1..3) {
@@ -1462,7 +1242,6 @@ class OverlayService : Service() {
             ) {
                 swapProfile = p
                 prefs().edit().putInt("swap_profile", swapProfile).apply()
-                refreshVirtualBar()
                 toggleMenu()
                 toggleMenu()
             })
@@ -1478,7 +1257,7 @@ class OverlayService : Service() {
             toggleMenu()
         })
         markerRow.addView(makeSmallButton(
-            if (hotbarBarView != null) "Item Slots: ON" else "Item Slots: OFF",
+            if (hotbarBarView != null) "1–9 Bar: ON" else "1–9 Bar: OFF",
             if (hotbarBarView != null) "#3C8527" else "#2C3731"
         ) {
             toggleHotbarBar()
@@ -1497,8 +1276,8 @@ class OverlayService : Service() {
         })
         panel.addView(invActionRow)
 
-        // Client HUD & Custom Crosshair Picker
-        panel.addView(makeSectionLabel("Client HUD & Custom Crosshair"))
+        // Client HUD & Custom Crosshair
+        panel.addView(makeSectionLabel("Client HUD & Crosshair"))
         val hudRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         hudRow.addView(makeSmallButton(
             if (crosshairView != null) "Crosshair: ON" else "Crosshair: OFF",
@@ -1542,47 +1321,10 @@ class OverlayService : Service() {
         })
         panel.addView(xhairRow)
 
-        // Virtual Buttons toggle & bind pickers
-        panel.addView(makeSectionLabel("Virtual Quick Buttons (hold B1-B4 to change)"))
-        panel.addView(makeSmallButton(
-            if (virtualBarView != null) "Virtual Buttons: ON" else "Virtual Buttons: OFF",
-            if (virtualBarView != null) "#3C8527" else "#2C3731"
-        ) {
-            toggleVirtualBar()
-            toggleMenu()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(36)
-            ).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
-        })
-
-        val bindRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (slot in 1..2) {
-            val (label, _) = quickBindOptions[getBindIndex(slot)]
-            bindRow1.addView(makeSmallButton("B$slot: ${label.split(" ").first()}") {
-                cycleBind(slot)
-                toggleMenu()
-                toggleMenu()
-            })
-        }
-        panel.addView(bindRow1)
-
-        val bindRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (slot in 3..4) {
-            val (label, _) = quickBindOptions[getBindIndex(slot)]
-            bindRow2.addView(makeSmallButton("B$slot: ${label.split(" ").first()}") {
-                cycleBind(slot)
-                toggleMenu()
-                toggleMenu()
-            })
-        }
-        panel.addView(bindRow2)
-
-        // Custom Virtual Button Creator
-        panel.addView(makeSectionLabel("Custom Virtual Buttons (hold on bar to delete)"))
+        // Custom command buttons (tap inside menu to copy)
+        panel.addView(makeSectionLabel("Custom Command Buttons"))
         val customNameInput = EditText(this).apply {
-            hint = "Button name (e.g. Hi)"
+            hint = "Name (e.g. Hi)"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
             textSize = 11f
@@ -1599,7 +1341,7 @@ class OverlayService : Service() {
         panel.addView(customCmdInput)
 
         val customBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        customBtnRow.addView(makeSmallButton("+ Add Button", "#3C8527") {
+        customBtnRow.addView(makeSmallButton("+ Save Cmd", "#3C8527") {
             val name = customNameInput.text.toString().trim()
             val cmd = customCmdInput.text.toString().trim()
             if (name.isEmpty() || cmd.isEmpty()) {
@@ -1609,17 +1351,41 @@ class OverlayService : Service() {
             val list = loadCustomButtons()
             list.add(name to cmd)
             saveCustomButtons(list)
-            customNameInput.setText("")
-            customCmdInput.setText("")
-            refreshVirtualBar()
-            Toast.makeText(this, "Added button '$name'!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Saved '$name'", Toast.LENGTH_SHORT).show()
+            toggleMenu()
+            toggleMenu()
         })
-        customBtnRow.addView(makeSmallButton("Clear Custom") {
+        customBtnRow.addView(makeSmallButton("Clear All") {
             saveCustomButtons(emptyList())
-            refreshVirtualBar()
-            Toast.makeText(this, "Custom buttons cleared", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show()
+            toggleMenu()
+            toggleMenu()
         })
         panel.addView(customBtnRow)
+
+        loadCustomButtons().forEachIndexed { idx, (name, cmd) ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(makeSmallButton(name) { copyCmd(cmd, "$name: $cmd") })
+            row.addView(Button(this).apply {
+                text = "✕"
+                textSize = 10f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#5A2C2C"))
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(36)).apply {
+                    setMargins(dp(2), dp(3), dp(3), dp(3))
+                }
+                setOnClickListener {
+                    val updated = loadCustomButtons()
+                    if (idx in updated.indices) {
+                        updated.removeAt(idx)
+                        saveCustomButtons(updated)
+                        toggleMenu()
+                        toggleMenu()
+                    }
+                }
+            })
+            panel.addView(row)
+        }
 
         // Hotbar Tap Calibration
         panel.addView(makeSectionLabel("Hotbar Tap Calibration"))
@@ -1700,8 +1466,7 @@ class OverlayService : Service() {
         })
         panel.addView(wpAddRow)
 
-        val waypoints = loadWaypoints()
-        waypoints.forEachIndexed { idx, (name, x, z) ->
+        loadWaypoints().forEachIndexed { idx, (name, x, z) ->
             val nx = x / 8
             val nz = z / 8
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1728,44 +1493,6 @@ class OverlayService : Service() {
             })
             panel.addView(row)
         }
-
-        // Saved Base Waypoint
-        panel.addView(makeSectionLabel("Quick Base Waypoint"))
-        val baseRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val baseX = EditText(this).apply {
-            hint = "Base X"
-            setText(prefs().getString("base_x", ""))
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val baseZ = EditText(this).apply {
-            hint = "Base Z"
-            setText(prefs().getString("base_z", ""))
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        baseRow.addView(baseX)
-        baseRow.addView(baseZ)
-        panel.addView(baseRow)
-
-        val baseBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        baseBtns.addView(makeSmallButton("Save Base") {
-            prefs().edit()
-                .putString("base_x", baseX.text.toString().trim())
-                .putString("base_z", baseZ.text.toString().trim())
-                .apply()
-            Toast.makeText(this, "Base saved!", Toast.LENGTH_SHORT).show()
-        })
-        baseBtns.addView(makeSmallButton("TP to Base", "#3C8527") {
-            val bx = baseX.text.toString().trim().ifEmpty { "0" }
-            val bz = baseZ.text.toString().trim().ifEmpty { "0" }
-            copyCmd("/tp @s $bx ~ $bz")
-        })
-        panel.addView(baseBtns)
 
         // Portal calculator
         panel.addView(makeSectionLabel("Portal Calculator"))
@@ -1801,7 +1528,7 @@ class OverlayService : Service() {
         })
         panel.addView(calcRow)
 
-        // Quick Coords / Notes Scratchpad
+        // Quick Notes / Death Coords
         panel.addView(makeSectionLabel("Quick Notes / Death Coords"))
         val notesInput = EditText(this).apply {
             hint = "Save death coords, seed, reminders..."
