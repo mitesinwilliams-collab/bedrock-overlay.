@@ -1,0 +1,8 @@
+<resources>
+    <color name="bg_dark">#111613</color>
+    <color name="bg_card">#1A201D</color>
+    <color name="accent_green">#3C8527</color>
+    <color name="accent_green_light">#52A535</color>
+    <color name="text_light">#EEF3EF</color>
+    <color name="text_muted">#93A398</color>
+</resources>
