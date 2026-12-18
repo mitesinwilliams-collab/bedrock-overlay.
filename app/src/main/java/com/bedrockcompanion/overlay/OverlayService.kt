@@ -261,7 +261,9 @@ class OverlayService : Service() {
             size,
             size,
             overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -497,8 +499,8 @@ class OverlayService : Service() {
         val dm = resources.displayMetrics
         val w = dm.widthPixels.toFloat()
         val h = dm.heightPixels.toFloat()
-        val xs = listOf(0.88f, 0.80f, 0.72f, 0.88f, 0.80f, 0.50f)
-        val ys = listOf(0.75f, 0.75f, 0.88f, 0.58f, 0.58f, 0.12f)
+        val xs = listOf(0.88f, 0.80f, 0.72f, 0.88f, 0.80f, 0.56f)
+        val ys = listOf(0.78f, 0.78f, 0.90f, 0.60f, 0.60f, 0.08f)
         return (w * xs[index % xs.size]).roundToInt() to (h * ys[index % ys.size]).roundToInt()
     }
 
@@ -527,8 +529,9 @@ class OverlayService : Service() {
         val (defX, defY) = defaultKeyPos(index)
         val tx = prefs().getInt("${prefId}_x", defX).toFloat()
         val ty = prefs().getInt("${prefId}_y", defY).toFloat()
-        service.tapAt(tx, ty, 80L)
-        Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
+        handler.postDelayed({
+            service.tapAt(tx, ty, 90L)
+        }, 70L)
     }
 
     private fun toggleMarkers() {
@@ -617,13 +620,13 @@ class OverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    val centerX = params.x + size / 2
-                    val centerY = params.y + size / 2
+                    val rawX = event.rawX.roundToInt()
+                    val rawY = event.rawY.roundToInt()
                     prefs().edit()
-                        .putInt("${prefKey}_x", centerX)
-                        .putInt("${prefKey}_y", centerY)
+                        .putInt("${prefKey}_x", rawX)
+                        .putInt("${prefKey}_y", rawY)
                         .apply()
-                    Toast.makeText(this, "Saved $label ($centerX, $centerY)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Saved $label ($rawX, $rawY)", Toast.LENGTH_SHORT).show()
                     true
                 }
                 else -> false
@@ -645,8 +648,9 @@ class OverlayService : Service() {
             (dm.widthPixels * 0.60f).roundToInt(),
             (dm.heightPixels * 0.45f).roundToInt()
         )
-        service.swapSlots(ax, ay, bx, by)
-        Toast.makeText(this, "P$swapProfile Swapped A ↔ B", Toast.LENGTH_SHORT).show()
+        handler.postDelayed({
+            service.swapSlots(ax, ay, bx, by)
+        }, 70L)
     }
 
     private fun runInventoryDrag() {
@@ -662,8 +666,9 @@ class OverlayService : Service() {
             (dm.widthPixels * 0.60f).roundToInt(),
             (dm.heightPixels * 0.45f).roundToInt()
         )
-        service.dragBetween(ax, ay, bx, by)
-        Toast.makeText(this, "P$swapProfile Dragged A → B", Toast.LENGTH_SHORT).show()
+        handler.postDelayed({
+            service.dragBetween(ax, ay, bx, by)
+        }, 70L)
     }
 
     private fun switchHotbarSlot(delta: Int) {
@@ -692,8 +697,9 @@ class OverlayService : Service() {
         val tapX = (barLeft + slotWidth * (targetSlot - 0.5f)).coerceIn(8f, screenW - 8f)
         val tapY = (screenH - savedYFromBottom).coerceIn(8f, screenH - 8f)
 
-        service.tapAt(tapX, tapY)
-        Toast.makeText(this, "Slot $targetSlot", Toast.LENGTH_SHORT).show()
+        handler.postDelayed({
+            service.tapAt(tapX, tapY, 80L)
+        }, 70L)
     }
 
     private fun buildNotification(): Notification {
